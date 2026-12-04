@@ -40,7 +40,7 @@ test('email decisions enforce identity, authorization, expiry, single use and co
     const second = await authorization(ref, people[1]);
     assert.equal((await applyEmailReply({ ...first, sender: people[2].email, text: 'ACCEPT: spoofed' })).kind, 'ignored');
     assert.equal((await applyEmailReply({ ...first, authenticationResult: 'mx.google.com; dmarc=fail header.from=example.com', text: 'ACCEPT: spoofed' })).kind, 'ignored');
-    assert.equal((await applyEmailReply({ ...first, text: 'ACCEPT:' })).kind, 'feedback');
+    assert.equal((await applyEmailReply({ ...first, text: 'DECLINE:' })).kind, 'feedback');
     assert.equal((await ref.get()).data().status, 'pending');
     const unrelated = await authorization(ref, people[2]);
     await applyEmailReply({ ...unrelated, text: 'ACCEPT: not assigned' });

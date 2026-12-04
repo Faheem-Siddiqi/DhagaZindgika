@@ -1,3 +1,4 @@
+import { appOrigin } from "./app-origin";
 import "server-only";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -35,7 +36,7 @@ export async function sendTeamInvitation(uid: string) {
   const generated = new URL(await adminAuth.generatePasswordResetLink(user.email));
   const code = generated.searchParams.get("oobCode");
   if (!code) throw Error("Please try sending the invitation again.");
-  const url = new URL("/reset-password", process.env.APP_BASE_URL || "http://localhost:3000");
+  const url = new URL("/reset-password", appOrigin());
   url.searchParams.set("oobCode", code);
   url.searchParams.set("invite", "1");
   const status = await sendEmail({ to: user.email, subject: "You are invited to join the Dhaga care team", ...emailTemplate({ heading: "Join the Dhaga care team", message: "You have been invited to join Dhaga as a care-team member. Choose your private password to sign in.", button: "Set your password", url: url.toString(), note: "This private link expires and can only be used once. If it expires, use Forgot password on the care-team sign-in page." }) });

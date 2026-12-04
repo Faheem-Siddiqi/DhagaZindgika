@@ -1,3 +1,4 @@
+import { appOrigin } from "./app-origin";
 import "server-only";
 import { randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
@@ -10,7 +11,7 @@ export async function createEmailReviewLinks(id: string, reviewerId: string) {
   const token = randomBytes(32).toString("hex");
   await adminDb.doc("emailReviewLinks/" + digest(token)).create({ conversationId: id, reviewerId,
     expiresAt: Timestamp.fromMillis(Date.now() + 7 * 86400000), createdAt: Timestamp.now() });
-  const url = new URL("/email-review", process.env.APP_BASE_URL || "http://localhost:3000");
+  const url = new URL("/email-review", appOrigin());
   return { accept: `${url}#token=${token}&decision=accepted`, reject: `${url}#token=${token}&decision=declined` };
 }
 

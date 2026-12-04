@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { createConnection } from "node:net";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+if (existsSync(".env")) process.loadEnvFile(".env");
 const env = { ...process.env, DEBUG: "" },
   children = [];
 function start(file, args) {

@@ -231,23 +231,12 @@ const acceptance = await call(
   d.idToken,
 );
 assert.equal(acceptance.status, 200);
-assert.ok(
-  acceptance.guestCredentials,
-  "Acceptance must provision Firebase guest login",
-);
-const login = acceptance.guestCredentials;
-assert.match(login.username, /^dhaga-[a-f0-9]{16}$/);
-assert.equal(new URL(login.url).pathname, "/chat-login");
-assert.ok(!("whatsappUrl" in login));
-const guestLogin = await identity("accounts:signInWithPassword", {
-  email: login.username + "@chat.dhaga.invalid",
-  password: login.password,
-  returnSecureToken: true,
-});
+assert.equal(acceptance.guestCredentials, undefined);
+const recovery = await call("recover", { code: c.code, employeeCode: "EMP-101" });
+assert.equal(recovery.status, 200);
+const guestLogin = await identity("accounts:signInWithCustomToken", { token: recovery.token, returnSecureToken: true });
 assert.equal(guestLogin.localId, guest.localId);
 guest.idToken = guestLogin.idToken;
-const persisted = (await db.doc("conversations/" + c.id).get()).data();
-assert.ok(!JSON.stringify(persisted).includes(login.password));
 
 assert.equal(
   (

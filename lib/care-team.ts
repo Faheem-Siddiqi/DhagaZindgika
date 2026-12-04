@@ -1,3 +1,4 @@
+import { appOrigin } from "./app-origin";
 import "server-only";
 import { ADMIN_EMAIL, isOwnerEmail } from "./team-policy";
 import { defaultNotificationEmail } from "./email";
@@ -185,7 +186,7 @@ async function managedCareTeam() {
     }));
 }
 export function portalUrl(id: string) {
-  const base = new URL(process.env.APP_BASE_URL || "http://localhost:3000");
+  const base = new URL(appOrigin());
   if (!["https:", "http:"].includes(base.protocol))
     throw Error("Invalid app base URL.");
   return new URL("/staff?chat=" + encodeURIComponent(id), base).toString();

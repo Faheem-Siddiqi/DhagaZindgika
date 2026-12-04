@@ -2,7 +2,7 @@ import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { randomBytes } from "node:crypto";
-// Run with node --env-file=.env.local scripts/bootstrap.mjs email@example.com admin|doctor
+// Run with node --env-file=.env scripts/bootstrap.mjs email@example.com admin|doctor
 const [email, role = "admin", fullNameArg] = process.argv.slice(2);
 if (!email || (!["admin", "doctor"].includes(role) && email !== "--admins"))
   throw Error("Provide email and admin|doctor, or --admins.");

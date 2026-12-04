@@ -1,3 +1,4 @@
+import { appOrigin } from "./app-origin";
 import "server-only";
 import { isOwnerEmail } from "./team-policy";
 import { adminAuth } from "./admin";
@@ -17,7 +18,7 @@ export async function requestPasswordReset(email: string) {
     const generated = new URL(await adminAuth.generatePasswordResetLink(email));
     const code = generated.searchParams.get("oobCode");
     if (!code) return;
-    const url = new URL("/reset-password", process.env.APP_BASE_URL || "http://localhost:3000");
+    const url = new URL("/reset-password", appOrigin());
     url.searchParams.set("oobCode", code);
     await sendEmail({
       to: email,

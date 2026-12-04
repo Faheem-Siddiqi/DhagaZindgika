@@ -1,3 +1,4 @@
+import { appOrigin } from "./app-origin";
 import "server-only";
 import { randomBytes } from "node:crypto";
 import { adminAuth, adminDb } from "./admin";
@@ -31,7 +32,7 @@ export async function issueGuestCredentials(id: string, owner: string) {
         c.chatUsername || "dhaga-" + randomBytes(8).toString("hex"),
       email = username + "@chat.dhaga.invalid",
       password = randomBytes(18).toString("base64url") + "Aa1!";
-    const base = new URL(process.env.APP_BASE_URL || "http://localhost:3000");
+    const base = new URL(appOrigin());
     if (!["http:", "https:"].includes(base.protocol))
       throw Error("Invalid app base URL.");
     const url = new URL("/chat-login", base).toString();

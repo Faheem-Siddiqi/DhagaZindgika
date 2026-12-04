@@ -1,7 +1,6 @@
 node_modules/
 .next/
 .env*
-!.env.example
 *-debug.log*
 service-account*.json
 *-adminsdk-*.json
@@ -10,3 +9,5 @@ service-account*.json
 .npm-cache/
 *.tsbuildinfo
 .node-cache/
+
+.vercel/
