@@ -175,3 +175,8 @@ button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+html[data-session-checking="true"] [data-session-view] { visibility: hidden; }
+.chat-window .chat-composer textarea { min-height: 44px; max-height: 132px; border: 0; border-radius: 24px; resize: none; background: white; padding: 12px 18px; }
+.chat-window { background: #efeae2; }
+.chat-messages { background-color: #efeae2; background-image: radial-gradient(#c8bfb333 1px, transparent 1px); background-size: 18px 18px; }

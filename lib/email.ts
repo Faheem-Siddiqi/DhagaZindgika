@@ -98,7 +98,7 @@ export async function notifyByEmail(recipients: string[], url: string, event: "r
       message: event === "request" ? "A new care request is waiting for your review. Open Dhaga to read the message and respond." : "There is a new update in a conversation you are supporting. Open Dhaga to catch up and reply.",
       button: event === "request" ? "Review request" : "Open conversation",
       url,
-      note: "Sign in with your care-team account. To protect privacy, personal details and messages are only shown in Dhaga.",
+      note: "Sign in with your care-team account to read the latest messages and reply.",
     }),
   });
 }

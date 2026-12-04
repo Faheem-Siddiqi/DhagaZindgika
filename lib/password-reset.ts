@@ -1,4 +1,5 @@
 import "server-only";
+import { isOwnerEmail } from "./team-policy";
 import { adminAuth } from "./admin";
 import { sendEmail } from "./email";
 import { emailTemplate } from "./email-template";
@@ -9,6 +10,7 @@ export async function requestPasswordReset(email: string) {
   // Identical public response for missing, disabled and undeliverable accounts.
   // Firebase enforces expiration and single use for the generated action code.
   try {
+    if (isOwnerEmail(email)) return;
     if (email.endsWith("@chat.dhaga.invalid")) return;
     const user = await adminAuth.getUserByEmail(email);
     if (user.disabled) return;

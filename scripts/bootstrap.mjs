@@ -76,15 +76,16 @@ for (const entry of entries) {
     existing = (await ref.get()).data();
   await ref.set(
     {
-      role: email === "--admins" ? "admin" : role,
+      role: entry.email.toLowerCase() === "faheem_siddiqi@yahoo.com" ? "admin" : "doctor",
       name: entry.name || entry.fullName,
       fullName: entry.fullName,
       whatsapp: entry.whatsapp,
       designation: entry.designation || "",
       email: entry.email,
       notificationEmail: entry.notificationEmail || process.env.ADMIN_DEFAULT_NOTIFICATION_EMAIL || entry.email,
+      ...(entry.email.toLowerCase() === "faheem_siddiqi@yahoo.com" ? { mustChangePassword: false } : {}),
       ...(!existing
-        ? { active: true, mustChangePassword: true, createdAt: Date.now() }
+        ? { active: true, mustChangePassword: entry.email.toLowerCase() !== "faheem_siddiqi@yahoo.com", createdAt: Date.now() }
         : {}),
     },
     { merge: true },
@@ -93,7 +94,7 @@ for (const entry of entries) {
     (created ? "Created" : "Updated profile for") +
       " " +
       entry.email +
-      " (temporary password change required for new accounts).",
+      (entry.email.toLowerCase() === "faheem_siddiqi@yahoo.com" ? " (owner password is managed in the server environment)." : " (temporary password change required for new accounts)."),
   );
   if (created && email !== "--admins")
     console.log("Temporary password: " + entry.password);

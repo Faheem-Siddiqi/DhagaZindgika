@@ -1,7 +1,8 @@
 import { MessageCircle, Paperclip, Send } from "lucide-react";
-import { careTeamDirectory } from "@/lib/care-team-directory";
+import { useCareDirectory } from "@/lib/use-care-directory";
 
 export function CareTeamChatPreview() {
+  const { people } = useCareDirectory();
   return (
     <section aria-label="Care-team chat preview" className="overflow-hidden rounded-3xl border border-[#dfe5d8] bg-white">
       <div className="border-b border-[#dfe5d8] p-6">
@@ -18,9 +19,9 @@ export function CareTeamChatPreview() {
             <p className="mt-1 text-xs text-[#637365]">Group conversation</p>
           </div>
           <p className="pt-4 text-xs font-medium uppercase tracking-widest text-[#637365]">Team directory</p>
-          {careTeamDirectory.map((person) => (
+          {people.map((person) => (
             <div key={person.id} className="flex items-center gap-3 rounded-2xl bg-white p-4">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e5ecd9] text-sm">FS</span>
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e5ecd9] text-sm">{person.fullName.split(" ").map(part => part[0]).slice(0, 2).join("")}</span>
               <div><p className="text-sm font-medium">{person.fullName}</p><p className="text-xs text-[#637365]">{person.designation}</p></div>
             </div>
           ))}

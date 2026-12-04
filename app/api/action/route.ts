@@ -1,20 +1,21 @@
+import { isOwnerEmail } from "@/lib/team-policy";
+import { ownerLogin, inviteTeamMember, updateTeamMember, deleteTeamMember, sendTeamInvitation } from "@/lib/staff-accounts";
+import { notifyCareTeamRequest } from "@/lib/request-email";
+import { reviewRequest } from "@/lib/request-decision";
 import { generateRequestToken } from "@/lib/request-token";
 import { queueSnapshot, requestQueueSnapshot } from "@/lib/queue";
 import { requestPasswordReset, resetConfirmation } from "@/lib/password-reset";
 import { requestCategories } from "@/lib/request-options";
-import { issueGuestCredentials } from "@/lib/guest-credentials";
 import {
   careTeam,
   careDirectory,
-  configuredContact,
-  portalUrl,
-  defaultWhatsapp,
 } from "@/lib/care-team";
-import { notifyByEmail, defaultNotificationEmail } from "@/lib/email";
 import { digest, limit } from "@/lib/security";
 import { en as strings } from "@/lib/strings";
 
-import { NextRequest, NextResponse } from "next/server";
+import { deliverChatReminder } from "@/lib/chat-reminders";
+import { sessionIsValid } from "@/lib/session-policy";
+import { after, NextRequest, NextResponse } from "next/server";
 
 import { adminAuth, adminDb, adminApp } from "@/lib/admin";
 import { storageEnabled } from "@/lib/features";
@@ -61,6 +62,10 @@ export async function POST(req: NextRequest) {
           "unknown")
         : "shared";
 
+    if (type === "ownerLogin") {
+      await limit("owner-login:" + ip, 10);
+      return NextResponse.json({ token: await ownerLogin(z.email().parse(b.email), z.string().max(128).parse(b.password)) });
+    }
     if (type === "directory")
       return NextResponse.json({
         people: await careDirectory(),
@@ -105,18 +110,15 @@ export async function POST(req: NextRequest) {
         await adminDb.doc("conversations/" + d.conversationId).get()
       ).data();
       if (!conversation) throw Error(strings.codeNotFound);
-      if (b.ticketNumber !== undefined && b.ticketNumber !== "" &&
-          conversation.ticketNumber !== z.coerce.number().int().positive().parse(b.ticketNumber))
-        throw Error(strings.codeNotFound);
       if (
-        conversation.employeeCode &&
+        !conversation.employeeCode ||
         (conversation.employeeCode !==
           z.string().trim().toUpperCase().parse(b.employeeCode) ||
-          conversation.whatsapp !==
+          (type === "track" && conversation.whatsapp !==
             z
               .string()
               .transform((v) => v.replace(/[\s()-]/g, ""))
-              .parse(b.whatsapp))
+              .parse(b.whatsapp)))
       )
         throw Error(strings.codeNotFound);
       if (type === "track") {
@@ -139,7 +141,8 @@ export async function POST(req: NextRequest) {
         { error: strings.startSession },
         { status: 401 },
       );
-    const user = await adminAuth.verifyIdToken(token, true);
+    const user = await adminAuth.verifyIdToken(token, true).catch(() => null);
+    if (!user || !sessionIsValid(user.auth_time)) return NextResponse.json({ error: "Please sign in again. Your two-hour session has ended.", sessionExpired: true }, { status: 401 });
     const uid = user.uid;
     const profile =
       user.firebase.sign_in_provider === "anonymous"
@@ -148,8 +151,10 @@ export async function POST(req: NextRequest) {
     const staff =
       profile?.active === true && profile?.mustChangePassword === false;
     const doctor = staff && ["doctor", "admin"].includes(profile?.role);
+    const owner = staff && isOwnerEmail(user.email) && user.ownerLogin === true && user.firebase.sign_in_provider === "custom";
+    if (isOwnerEmail(user.email) && !owner) throw Error("Please sign in again through the care-team portal.");
 
-    await limit("user:" + uid + (type === "queue" ? ":queue" : ""), type === "queue" ? 2400 : 100);
+    await limit("user:" + uid + (type === "queue" ? ":queue" : ""), ["queue", "presence", "read"].includes(type) ? 2400 : 100);
 
     if (type === "session") {
       if (profile) return NextResponse.json({ id: null });
@@ -158,7 +163,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ id: session?.conversationId ?? null, requestStatus: conversation?.status ?? null });
     }
     if (type === "passwordChanged") {
-      if (!profile?.active) throw Error(strings.accessDenied);
+      if (!profile?.active || isOwnerEmail(user.email)) throw Error(strings.accessDenied);
       if (Date.now() - user.auth_time * 1000 > 300000)
         throw Error(strings.signInAgain);
       const password = z.string().min(12).max(128).parse(b.password);
@@ -174,7 +179,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (type === "listDoctors") {
-      if (!staff || profile?.role !== "admin")
+      if (!owner)
         throw Error(strings.accessDenied);
       const docs = await adminDb
         .collection("staff")
@@ -182,29 +187,32 @@ export async function POST(req: NextRequest) {
         .limit(100)
         .get();
       return NextResponse.json({
-        doctors: docs.docs.map((d) => ({
-          id: d.id,
-          name: d.data().fullName || d.data().name,
-          active: d.data().active,
-        })),
+        doctors: docs.docs
+          .filter((d) => !isOwnerEmail(d.data().email) || d.id === uid)
+          .map((d) => ({
+            id: d.id,
+            name: d.data().fullName || d.data().name,
+            active: d.data().active,
+            email: d.data().email || "",
+            whatsapp: d.data().whatsapp || "",
+            designation: d.data().designation || "",
+            invitationStatus: d.data().invitationStatus || "",
+          })),
       });
     }
 
     if (type === "manageDoctor") {
-      if (!staff || profile?.role !== "admin")
+      if (!owner)
         throw Error(strings.accessDenied);
       const doctorId = z.string().min(1).max(128).parse(b.doctorId),
         target = adminDb.doc("staff/" + doctorId),
         record = (await target.get()).data();
       if (!["admin", "doctor"].includes(record?.role) || doctorId === uid)
         throw Error(strings.accessDenied);
-      if (b.reset === true) {
-        const password = randomBytes(18).toString("base64url") + "aA1!";
-        await target.update({ mustChangePassword: true });
-        await adminAuth.updateUser(doctorId, { password });
-        await adminAuth.revokeRefreshTokens(doctorId);
-        return NextResponse.json({ password });
-      }
+      if (isOwnerEmail(record?.email)) throw Error(strings.accessDenied);
+      if (b.delete === true) { await deleteTeamMember(doctorId); return NextResponse.json({ ok: true }); }
+      if (b.details) return NextResponse.json(await updateTeamMember(doctorId, b.details));
+      if (b.reset === true) return NextResponse.json({ ok: true, emailNotification: await sendTeamInvitation(doctorId) });
       const active = z.boolean().parse(b.active);
       await target.update({ active });
       await adminAuth.updateUser(doctorId, { disabled: !active });
@@ -213,31 +221,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (type === "createDoctor") {
-      if (!staff || profile?.role !== "admin")
+      if (!owner)
         throw Error(strings.accessDenied);
-      const email = z.email().parse(b.email),
-        name = z.string().min(2).max(80).parse(b.name),
-        password = randomBytes(18).toString("base64url") + "aA1!";
-      const accountRole = z.enum(["admin", "doctor"]).parse(b.role ?? "doctor"),
-        accountWhatsapp = z
-          .string()
-          .regex(/^\+[1-9]\d{7,14}$/)
-          .parse(b.whatsapp ?? defaultWhatsapp());
-      const account = await adminAuth.createUser({
-        email,
-        password,
-        displayName: name,
-      });
-      await adminDb.doc("staff/" + account.uid).set({
-        role: accountRole,
-        active: true,
-        mustChangePassword: true,
-        name,
-        fullName: name,
-        whatsapp: accountWhatsapp,
-        createdAt: Date.now(),
-      });
-      return NextResponse.json({ email, password });
+      return NextResponse.json(await inviteTeamMember(b));
     }
 
     if (type === "push") {
@@ -282,9 +268,7 @@ export async function POST(req: NextRequest) {
       if (!recipients.length) throw Error(strings.careUnavailable);
       const participants = recipients.map((p) => p.id);
       const id = adminDb.collection("conversations").doc().id;
-      const notificationUrl = portalUrl(id);
       let code = "";
-      let ticketNumber = 0;
       for (let i = 0; i < 10; i++) {
         code = generateRequestToken();
         try {
@@ -308,10 +292,6 @@ export async function POST(req: NextRequest) {
             if (!existing.empty) throw Error(strings.activeEmployeeRequest);
             if (held && ["pending", "accepted"].includes(held.status))
               throw Error(strings.activeEmployeeRequest);
-            const counterRef = adminDb.doc("queueCounters/" + recipientId);
-            const counter = (await tx.get(counterRef)).data();
-            ticketNumber = Number(counter?.lastNumber || 0) + 1;
-            tx.set(counterRef, { lastNumber: ticketNumber });
             tx.set(employeeLock, {
               conversationId: id,
               guestId: uid,
@@ -325,7 +305,6 @@ export async function POST(req: NextRequest) {
               participantIds: participants,
               recipientIds: participants,
               queueKey: recipientId,
-              ticketNumber,
               category,
               employeeCode,
               whatsapp,
@@ -360,12 +339,8 @@ export async function POST(req: NextRequest) {
         }
       }
       await Promise.all(participants.map((person) => notify(person)));
-      const emailNotification = await notifyByEmail(
-        recipients.map((p) => p.notificationEmail),
-        notificationUrl,
-        "request",
-      );
-      return NextResponse.json({ id, code, ticketNumber, emailNotification });
+      const emailNotification = await notifyCareTeamRequest(recipients, id).catch(() => "failed" as const);
+      return NextResponse.json({ id, code, emailNotification });
     }
 
     if (type === "upload") await limit("voice:" + uid, 10);
@@ -375,7 +350,13 @@ export async function POST(req: NextRequest) {
       .regex(/^[a-zA-Z0-9]{20}$/)
       .parse(b.id);
     const ref = adminDb.doc("conversations/" + id);
-    const notificationUrl = portalUrl(id);
+    if (type === "status") {
+      if (!doctor) throw Error(strings.accessDenied);
+      const status = z.enum(["accepted", "declined", "completed"]).parse(b.status);
+      await reviewRequest({ id, reviewerId: uid, status, remarks: z.string().parse(b.remarks ?? "") });
+      return NextResponse.json({ ok: true });
+    }
+
     let recipient: string | undefined;
 
     if (type === "message" && b.kind === "voice") {
@@ -401,9 +382,13 @@ export async function POST(req: NextRequest) {
       if (!isGuest && !isDoctor) throw Error(strings.accessDenied);
       recipient = isGuest ? c.doctorId : undefined;
 
-      if (type === "issueGuestCredentials") {
-        if (!isDoctor || c.status !== "accepted" || c.doctorId !== uid)
-          throw Error(strings.accessDenied);
+      if (type === "privateAlerts") {
+        if (!isDoctor || c.doctorId !== uid || c.status !== "accepted") throw Error(strings.accessDenied);
+        tx.update(ref, { privateAlerts: z.boolean().parse(b.enabled) });
+        return;
+      }
+      if (type === "presence") {
+        tx.update(ref, { [isGuest ? "guestPresenceAt" : "doctorPresenceAt"]: b.online === false ? FieldValue.delete() : FieldValue.serverTimestamp() });
         return;
       }
       if (type === "queue") {
@@ -427,55 +412,12 @@ export async function POST(req: NextRequest) {
 
       if (type === "read") {
         const field = isGuest ? "guestUnread" : "doctorUnread";
-        if (c[field] > 0) tx.update(ref, { [field]: 0 });
-        return;
-      }
-
-      if (type === "status") {
-        if (!isDoctor) throw Error(strings.accessDenied);
-        const status = z
-          .enum(["accepted", "declined", "completed"])
-          .parse(b.status);
-        if (!(
-          (c.status === "pending" &&
-            ["accepted", "declined"].includes(status)) ||
-          (c.status === "accepted" && status === "completed")
-        ))
-          throw Error(strings.invalidTransition);
-        const remarks = z
-          .string()
-          .max(2000)
-          .parse(b.remarks ?? "");
-        if (!remarks.trim()) throw Error(strings.remarksRequired);
-        if (c.employeeCode) {
-          const lock = adminDb.doc(
-              "employeeRequests/" + digest(c.employeeCode),
-            ),
-            held = (await tx.get(lock)).data();
-          if (status === "accepted") {
-            if (
-              held &&
-              held.conversationId !== id &&
-              ["pending", "accepted"].includes(held.status)
-            )
-              throw Error(strings.activeEmployeeRequest);
-            tx.set(lock, {
-              conversationId: id,
-              guestId: c.guestId,
-              status: "accepted",
-            });
-          } else if (held?.conversationId === id) tx.delete(lock);
-        }
-        tx.update(ref, {
-          ...(status === "accepted" ? { credentialsReady: false, openedAt: FieldValue.serverTimestamp() } : {}),
-          doctorId: uid,
-          participantIds: [uid],
-          acceptedByName: profile?.fullName || profile?.name || "Care team",
-          status,
-          remarks,
-          updatedAt: FieldValue.serverTimestamp(),
-          guestUnread: FieldValue.increment(1),
-        });
+        const latest = b.messageId ? (await tx.get(ref.collection("messages").doc(z.string().regex(/^[a-zA-Z0-9-]{1,128}$/).parse(b.messageId)))).data() : undefined;
+        const through = latest?.createdAt;
+        const incomingAt = c[isGuest ? "lastDoctorMessageAt" : "lastGuestMessageAt"];
+        // Do not clear a message that arrived after the visible message snapshot.
+        if (incomingAt && (!through || incomingAt.toMillis() > through.toMillis())) return;
+        tx.update(ref, { [field]: 0, [isGuest ? "guestReadAt" : "doctorReadAt"]: through || FieldValue.serverTimestamp() });
         return;
       }
 
@@ -519,28 +461,12 @@ export async function POST(req: NextRequest) {
             : {}),
           updatedAt: FieldValue.serverTimestamp(),
           [isGuest ? "doctorUnread" : "guestUnread"]: FieldValue.increment(1),
+          [isGuest ? "lastGuestMessageAt" : "lastDoctorMessageAt"]: FieldValue.serverTimestamp(),
         });
         return;
       }
       throw Error(strings.unknownAction);
     });
-    if (
-      type === "issueGuestCredentials" ||
-      (type === "status" && b.status === "accepted")
-    ) {
-      try {
-        return NextResponse.json({
-          ok: true,
-          guestCredentials: await issueGuestCredentials(id, uid),
-        });
-      } catch {
-        return NextResponse.json({
-          ok: true,
-          credentialsError:
-            "The chat was accepted, but login details could not be created. Use Prepare chat login to retry.",
-        });
-      }
-    }
     if (type === "queue") {
       const c = (await ref.get()).data()!;
       const base = adminDb
@@ -553,33 +479,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         ...summary,
         requestStatus: c.status,
-        ticketNumber: c.ticketNumber ?? null,
+        ticketNumber: c.status === "pending" || c.status === "declined" ? null : c.ticketNumber ?? null,
         position: c.status === "pending" ? ahead.data().count + 1 : null,
         ahead: c.status === "pending" ? ahead.data().count : 0,
       });
     }
-    if (type === "message") await notify(recipient);
     if (type === "message" && recipient) {
-      let emailNotification = "failed";
-      try {
-        const person = (await adminDb.doc("staff/" + recipient).get()).data();
-        if (person?.active) {
-          const contact = configuredContact(
-            person.email ?? (await adminAuth.getUser(recipient)).email,
-          );
-          emailNotification = await notifyByEmail(
-            [
-              contact?.notificationEmail ||
-                person.notificationEmail ||
-                defaultNotificationEmail(),
-            ],
-            notificationUrl,
-          );
-        }
-      } catch {
-        /* Message was already saved; notification failure is independent. */
-      }
-      return NextResponse.json({ ok: true, emailNotification });
+      const recipientId = recipient;
+      after(async () => {
+        if ((await ref.get()).data()?.privateAlerts === true) await notify(recipientId);
+        await deliverChatReminder(id, recipientId);
+      });
     }
     return NextResponse.json({ ok: true });
   } catch (e) {

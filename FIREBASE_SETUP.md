@@ -151,3 +151,77 @@ Continue Conversation is shared by the home page and `/chat-login`. New requests
 Queue cards are shown before submission and within tracked requests. They refresh every 15 seconds while the page is visible, refresh when it becomes visible again, and immediately refresh on the user's request-status changes. They show the current user's ticket, status and position, plus public counts and the most recently opened ticket number. Only numeric aggregate data and ticket references are exposed publicly. `openedAt` is recorded on acceptance; older tickets without that timestamp are not presented as a recent opening. Queue polling has a separate rate-limit bucket from messaging.
 
 Before production rollout: set `APP_BASE_URL` to the public HTTPS site URL, configure Firebase/SMTP for that environment, and deploy the new `conversations` index on `queueKey` + `openedAt` from `firestore.indexes.json`. Emulator tests do not require deploying indexes. Tests: `tests/email-template.test.mjs`, `tests/password-reset.mjs`, and the expanded `tests/request-flow.mjs` cover escaped CTAs, private reset responses, reset confirmation/single-use protection, ticket verification, safe queue progress, accepted-chat continuation and duplicate prevention. Integration tests require emulators and a fresh shared rate-limit window and create/clean up their own test data.
+
+### Privacy separation for tracking and chat
+
+Tracking now uses `track` and a 15-minute, summary-only `trackingStatus` token; neither response grants Firebase sign-in nor returns a conversation ID, messages, employee code or contact details. Search fields clear when a result is displayed, and Back to search clears the result. Full `recover` login is allowed only for accepted requests. Tracking lookup and chat sign-in have separate attempt limits, so checking status does not consume chat sign-in attempts.
+
+The home page no longer restores a previous conversation or shows a Current Conversation shortcut. New-request confirmation shows the one-time private code and queue summary, without loading ConversationView. Back/home clears request state and signs out the request session. The chat page requires fresh verification, uses in-memory authentication, does not automatically restore prior chats, and clears/signs out the chat when leaving the page. Pending and rejected requests cannot be opened through chat recovery; tracking continues to show their status without personal content.
+
+### Current sign-in fields
+
+The no-ticket compatibility checkbox and the older username/password form have been removed. Tracking requires a ticket number. Continue Conversation always opens `/chat-login`, which asks only for employee ID and private access code; the server checks the match and requires an accepted request before issuing a chat sign-in token. The form clears successful login fields, and sign-in is not restored after leaving or browser-back navigation. Leaving during an in-flight sign-in cannot reopen a chat on the departed page. Existing saved conversations remain private; previous page state is cleared rather than restored.
+
+### Email reply decisions and compact controls
+
+Buttons now use compact 40px default controls, smaller horizontal padding, one-line labels and rounded corners. The home actions wrap as whole buttons on narrow screens instead of creating tall multi-line pills.
+
+New care-team request emails always include a **Sign in to review request** button. URLs are built from `APP_BASE_URL`; no deployed host is embedded in the email pipeline. A selected care-team member receives the notification at their configured `notificationEmail`, or their own account email when no separate destination is set.
+
+When `EMAIL_REPLIES_ENABLED=true`, each notification gets a unique Reply-To alias bound to that request and care-team account. The email explains these commands on its first line:
+
+- `ACCEPT: I am available to support you.`
+- `DECLINE: Please contact another care-team member.`
+
+Remarks are required. Only the first new reply command is read; quoted earlier messages are excluded. `REJECT:` is also understood as decline. Email actions expire after seven days and are single-use. The incoming sender must exactly match the intended notification email, and the receiving mail server must report aligned DMARC success. Forwarded mail, a different sender, automated replies and untrusted authentication headers cannot authorize decisions. Active staff membership, request assignment, disabled accounts, competing reviewers and employee-request locks are checked in the same transactional decision service used by the platform. Only one reviewer wins; replaying a reply cannot change the decision. Email decisions do not require a platform password login because mailbox authentication and the per-recipient action are the authorization for that channel.
+
+A confirmation email reports whether the decision was saved or a corrected reply/platform review is needed. Confirmation delivery retries from durable receipts without repeating the decision. The worker reads only mail sent to Dhaga reply aliases from the last seven days; reading a reply in Gmail does not prevent processing. Only matching handled messages are marked read. Message bodies and credentials are not logged. Oversized messages, unverified senders and auto-replies do not apply decisions. No clinical/personal request content is included in the notification or confirmation emails.
+
+#### Configuration and activation
+
+Incoming processing is currently **off** (`EMAIL_REPLIES_ENABLED=false`) because the live Gmail IMAP connection check timed out before authentication. SMTP sending and platform review remain available. Do not advertise email replies until the mailbox check succeeds and a scheduler is active.
+
+1. Keep `EMAIL_ENABLED=true`, `GMAIL_USER` and `GMAIL_APP_PASSWORD` configured for sending. Set `APP_BASE_URL` to your deployed public HTTPS origin when deploying; use localhost during development.
+2. `EMAIL_IMAP_HOST=imap.gmail.com`, `EMAIL_IMAP_PORT=993`, `EMAIL_IMAP_MAILBOX=INBOX`, and `EMAIL_REPLY_AUTH_SERVER=mx.google.com` are the Gmail defaults. Blank `EMAIL_IMAP_USER`/`EMAIL_IMAP_PASSWORD` use the Gmail sender credentials. Ensure the deployment can reach the IMAP TLS port and that the account permits app-password IMAP login.
+3. Leave `EMAIL_REPLY_ADDRESS` blank to use `GMAIL_USER`, or set an address delivered into that same mailbox. Its `+d-...` aliases must arrive in the configured mailbox. Use a provider-specific trusted authentication server value when using a different IMAP provider.
+4. Run `npm run check:email-replies`. It authenticates only and does not read mail. A private `CRON_SECRET` was generated in `.env.local` without being printed; set a separate random secret of at least 32 characters in the deployed environment.
+5. After connectivity and mailbox routing are verified, set `EMAIL_REPLIES_ENABLED=true`, restart/redeploy, and schedule authenticated GET or POST requests to `/api/email-replies/process` every one to five minutes. Set the `Authorization` header to `Bearer <CRON_SECRET>`. Never put the secret in a query string. The endpoint rejects missing/wrong secrets and uses a distributed lease to avoid overlapping checks.
+6. `npm run email:replies:process` performs one check through the API. It uses `APP_BASE_URL`, or optional `EMAIL_REPLY_PROCESS_URL` for a custom processing URL. No external scheduler or deployment has been created. Cron/function time budgets should allow the configured 60-second endpoint; the worker bounds each batch to 20 messages and approximately 45 seconds of work.
+7. Confirm a real selected recipient can reply from their registered address and receives a saved-decision confirmation. Verify the request changes in the care-team workspace and user tracking screen. Platform accept/decline stays available throughout.
+
+Optional Firestore TTL cleanup can target `expiresAt` on `emailReplyActions` and `emailReplyReceipts`; application checks reject expired actions even without TTL deletion. Do not expose those collections to browser clients. Existing default-deny rules already keep them private.
+
+Validation: `npm run test:email-commands`; `npm run test:email-replies` (requires local emulators and the dev server). The latter checks authentication/authorization, expiry, competing decisions, platform API integration, real MIME parsing, forged authentication headers and confirmation retries. It creates and cleans up its own test records and does not connect to the real mailbox or send real email.
+
+### Ticket assignment rule (current)
+
+A new pending request receives only its private access code, never a ticket number. Ticket allocation now happens atomically inside acceptance, using the same shared decision transaction for email and platform reviews. Declining a request never allocates a ticket. Accepted tickets keep their number when completed. Pending/declined tracking and inbox views hide any legacy numbers that were allocated by older versions. Tracking no longer asks for a ticket number: it verifies registered phone number, employee ID and private access code. Chat sign-in remains employee ID plus private access code, with access granted only after acceptance. New-request emails do not include a ticket number.
+
+Validation covers ticket absence on creation/rejection, allocation on email/platform acceptance, sequential accepted tickets and tracking without a ticket input.
+
+### Email review buttons (current default)
+
+All automated email templates now use the tagline **Dhaga Zindgi ka**. Care-team request notifications include the employee ID, contact number, request category and initial message, as explicitly requested. This replaces earlier notes saying that request content is never included in email. Request-form privacy copy explains this disclosure to the selected care team. Dynamic email content is escaped for HTML and also included in plain-text fallbacks.
+
+Because live incoming IMAP remains unavailable, the reliable default is **Accept request** / **Reject request** buttons in each request email, alongside **Care-team sign in**. Each decision button opens `/email-review` with a private, single-use, seven-day capability bound to that request and selected reviewer. The token is carried in the URL fragment, removed from the visible URL after loading, and never returned with request details in the preview response. Viewing a link or email scanner GET cannot change a request. The reviewer must explicitly confirm the form. Acceptance permits an optional remark; rejection requires a reason. The same atomic decision service updates the request, stores remarks, prevents duplicate/competing decisions, and allocates a ticket only on acceptance. Revoked, disabled, unassigned and expired reviewers/links cannot apply actions. A used link cannot overwrite a decision. Review-page details clear when leaving the page.
+
+These email-button actions work without IMAP or cron. Link generation uses `APP_BASE_URL`, so set it to the public HTTPS site origin when deploying. Existing reply-by-email commands remain optional and off until IMAP connectivity and scheduling are confirmed; the email buttons and platform login are available regardless. `emailReviewLinks` remains private under default-deny Firestore rules; optional TTL cleanup can target its `expiresAt` field.
+
+Validation: `npm run test:email-review` exercises the outgoing email, HTML escaping, non-mutating preview/GET, remarks validation, acceptance and ticket creation, rejection with remarks, single use and expiration against the local API/emulators. Mail transport is mocked so this test sends no real messages.
+
+### Review email actions and feedback (current)
+
+Care-team request-review emails now contain only Accept request and Reject request actions; the extra care-team sign-in button and its staff URL are omitted from both HTML and plain text. Other email types retain their own CTA. The success toast reads: "Your message is saved and the email notification has been sent." Email failures remain error toasts directing users to IT support while confirming that their message is saved.
+
+Expanded review tests verify that injected request identifiers cannot redirect a token's decision to another request, unrelated requests remain unchanged, revoked assignment and disabled accounts prevent submission, failed mail delivery returns a failure result, missing rejection remarks are rejected, duplicate submissions do not change an earlier decision, and expired links cannot be used. Already-reviewed form responses clearly state that no changes were made.
+
+
+### Owner and invited care-team accounts
+
+The only platform administrator is `faheem_siddiqi@yahoo.com`. Its password is read from its entry in server-only `ADMIN_ACCOUNTS_JSON`. Sign in through `/staff`; the owner uses an environment-verified custom session, has no first-login password-change requirement, and is excluded from the app's password-reset and account-edit/delete operations. Change its authoritative password by updating the server environment. Legacy administrator profiles are demoted to care-team members on owner sign-in.
+
+After signing in, open **Care-team accounts** to invite a member with name, email, international WhatsApp number and designation. The invitation contains a Firebase single-use password setup link. Firebase Authentication stores and verifies password hashes; Firestore stores profile fields only. Gmail settings must be configured for delivery. Failed/unavailable delivery is shown so the owner can resend. Members can use **Forgot password** if their setup link expires.
+
+The owner can edit details, disable, enable, resend invitations, or delete members. Changing an email invalidates the old password, revokes sessions and sends a new setup link to the new address. Deleting a member removes Auth access and the staff profile while retaining conversation history. Invited members appear in the request directory; directories refresh on focus and every 30 seconds.
+
+Run `npm run test:team` with the local Auth/Firestore emulators and Next dev server running. Tests mock outbound email and verify password setup, reset, identity edits, account deletion, owner-only management and Firestore access rules.

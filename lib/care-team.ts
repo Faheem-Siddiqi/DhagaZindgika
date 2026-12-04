@@ -1,4 +1,5 @@
 import "server-only";
+import { ADMIN_EMAIL, isOwnerEmail } from "./team-policy";
 import { defaultNotificationEmail } from "./email";
 import { createHash } from "node:crypto";
 import { adminAuth, adminDb } from "./admin";
@@ -30,13 +31,13 @@ function configuredStaff() {
     return entries
       .filter((p) => {
         const email = p.email.toLowerCase();
-        if (p.active === false || seen.has(email)) return false;
+        if (!isOwnerEmail(email) || p.active === false || seen.has(email)) return false;
         seen.add(email);
         return true;
       })
       .map((p) => ({
         ...p,
-        notificationEmail: p.notificationEmail || defaultNotificationEmail(),
+        notificationEmail: p.notificationEmail || p.email,
         fullName: p.fullName || p.name || p.email.split("@")[0],
         email: p.email.toLowerCase(),
         key:
@@ -52,12 +53,9 @@ function configuredStaff() {
     );
   }
 }
-// The request form reads ENV names without waiting for Firebase or exposing secrets.
+// Return public fields from both the owner configuration and invited care-team profiles.
 export async function careDirectory() {
-  const entries = configuredStaff();
-  if (entries.length)
-    return entries.map((p) => ({ id: p.key, fullName: p.fullName, designation: p.designation || "" }));
-  return (await careTeam()).map(({ id, fullName, designation }) => ({ id, fullName, designation }));
+  return (await careTeam()).map(p => ({ id: p.key, fullName: p.fullName, designation: p.designation }));
 }
 export function configuredContact(email?: string) {
   const person = configuredStaff().find(
@@ -110,12 +108,14 @@ export async function careTeam(recipientId?: string) {
           const current = (await tx.get(ref)).data();
           if (current) {
             if (
+              current.role !== "admin" || current.mustChangePassword !== false ||
               current.email !== entry.email ||
               current.fullName !== entry.fullName ||
               current.whatsapp !== entry.whatsapp ||
               current.designation !== (entry.designation || "")
             )
               tx.update(ref, {
+                role: "admin", mustChangePassword: false,
                 email: entry.email,
                 fullName: entry.fullName,
                 whatsapp: entry.whatsapp,
@@ -127,7 +127,7 @@ export async function careTeam(recipientId?: string) {
             role: "admin",
             email: entry.email,
             active: true,
-            mustChangePassword: true,
+            mustChangePassword: false,
             name: entry.name || entry.fullName,
             fullName: entry.fullName,
             designation: entry.designation || "",
@@ -149,22 +149,32 @@ export async function careTeam(recipientId?: string) {
         };
       }),
     );
-    return people.filter((p): p is NonNullable<typeof p> => p !== null);
+    const configuredPeople = people.filter((p): p is NonNullable<typeof p> => p !== null);
+    if (recipientId?.startsWith("env-")) return configuredPeople;
+    const managed = await managedCareTeam();
+    return [...configuredPeople, ...managed.filter(p => !configuredPeople.some(c => c.id === p.id))].filter(p => !recipientId || p.id === recipientId);
+
   }
-  // Compatibility for installations/tests using portal-managed staff only.
+  return (await managedCareTeam()).filter(p => !recipientId || p.id === recipientId);
+}
+async function managedCareTeam() {
+  const owner = await adminAuth.getUserByEmail(ADMIN_EMAIL).catch(error => {
+    if (error.code === "auth/user-not-found") return null;
+    throw error;
+  });
   const snapshot = await adminDb
     .collection("staff")
     .where("active", "==", true)
     .limit(50)
     .get();
   return snapshot.docs
-    .filter((d) => ["admin", "doctor"].includes(d.data().role))
+    .filter((d) => ["admin", "doctor"].includes(d.data().role) && (!isOwnerEmail(d.data().email) || d.id === owner?.uid))
     .map((d) => ({
       id: d.id,
       key: d.id,
       designation: String(d.data().designation || ""),
       notificationEmail: String(
-        d.data().notificationEmail || defaultNotificationEmail(),
+        d.data().notificationEmail || d.data().email || defaultNotificationEmail(),
       ),
       fullName: String(
         d.data().fullName || d.data().name || "Care team member",

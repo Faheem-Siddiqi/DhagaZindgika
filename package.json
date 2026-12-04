@@ -15,7 +15,14 @@
     "check:cloud": "node --env-file=.env.local scripts/check-cloud.mjs --cloud",
     "dev:web": "next dev",
     "check:email": "node --experimental-strip-types --conditions=react-server --env-file=.env.local scripts/check-email.mjs",
-    "test:email": "node --experimental-strip-types --conditions=react-server --test tests/email.test.mjs"
+    "test:email": "node --experimental-strip-types --conditions=react-server --test tests/email.test.mjs",
+    "check:email-replies": "node --env-file=.env.local scripts/check-email-replies.mjs",
+    "test:email-commands": "node --experimental-strip-types --test tests/email-reply-command.test.mjs",
+    "email:replies:process": "node --env-file=.env.local scripts/process-email-replies.mjs",
+    "test:email-replies": "node --experimental-strip-types --conditions=react-server --env-file=.env.local --loader ./tests/typescript-loader.mjs --test tests/email-replies.test.mjs tests/email-reply-worker.test.mjs",
+    "test:email-review": "node --experimental-strip-types --conditions=react-server --env-file=.env.local --loader ./tests/typescript-loader.mjs --test tests/email-review.test.mjs",
+    "test:team": "node --experimental-strip-types --conditions=react-server --env-file=.env.local --loader ./tests/typescript-loader.mjs --test tests/staff-accounts.test.mjs && node --test tests/team-access-rules.test.mjs",
+    "test:chat": "node --experimental-strip-types --conditions=react-server --env-file=.env.local --loader ./tests/typescript-loader.mjs --test tests/chat-flow.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "1.3.1",
@@ -25,7 +32,9 @@
     "clsx": "2.1.1",
     "firebase": "13.4.0",
     "firebase-admin": "14.5.1",
+    "imapflow": "^2.12.2",
     "lucide-react": "1.83.0",
+    "mailparser": "^3.15.2",
     "next": "16.4.6",
     "nodemailer": "^10.6.1",
     "react": "19.3.1",
@@ -38,6 +47,7 @@
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",
     "@tailwindcss/postcss": "4.3.5",
+    "@types/mailparser": "^3.9.0",
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

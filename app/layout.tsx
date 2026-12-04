@@ -1,3 +1,4 @@
+import { SessionBoundary } from "@/components/session-boundary";
 import { AppToaster } from "@/components/app-toaster";
 import type { Metadata } from "next";
 
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang={locale.language} dir={locale.direction}>
-      <body>{children}<AppToaster /></body>
+      <body><SessionBoundary>{children}</SessionBoundary><AppToaster /></body>
     </html>
   );
 }

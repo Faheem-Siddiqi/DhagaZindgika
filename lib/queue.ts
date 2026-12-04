@@ -7,7 +7,7 @@ export async function requestQueueSnapshot(conversation: DocumentData) {
   const ahead = conversation.status === "pending" ? await adminDb.collection("conversations")
     .where("queueKey", "==", conversation.queueKey ?? "team").where("status", "==", "pending")
     .where("createdAt", "<", conversation.createdAt).count().get() : null;
-  return { ...summary, requestStatus: conversation.status, ticketNumber: conversation.ticketNumber ?? null,
+  return { ...summary, requestStatus: conversation.status, ticketNumber: conversation.status === "pending" || conversation.status === "declined" ? null : conversation.ticketNumber ?? null,
     position: ahead ? ahead.data().count + 1 : null, ahead: ahead?.data().count ?? 0 };
 }
 

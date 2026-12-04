@@ -120,7 +120,7 @@ assert.equal(c.status, 200);
 assert.match(c.code, /^[A-Z0-9]{6}$/);
 assert.match(c.code, /[A-Z]/);
 assert.match(c.code, /[0-9]/);
-assert.ok(c.ticketNumber > 0);
+assert.equal(c.ticketNumber, undefined);
 
 const outsider = await identity("accounts:signUp", { returnSecureToken: true });
 assert.equal(

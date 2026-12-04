@@ -1,4 +1,6 @@
 "use client";
+import { TeamManager } from "@/components/team-manager";
+import { isOwnerEmail } from "@/lib/team-policy";
 import { notify } from "@/lib/toast";
 import { FeedbackToast } from "@/components/feedback-toast";
 
@@ -9,7 +11,9 @@ import Link from "next/link";
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithCustomToken,
   signOut,
+  setPersistence, browserSessionPersistence,
 } from "firebase/auth";
 
 import {
@@ -26,11 +30,10 @@ import {
   type DocumentData,
 } from "firebase/firestore";
 
-import { getMessaging, getToken, isSupported } from "firebase/messaging";
 
-import { Bell, Leaf, LogOut } from "lucide-react";
+import { Leaf, LogOut } from "lucide-react";
 
-import { auth, db, app } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
 
 import { action } from "@/lib/api";
 import { chatStrings as cs } from "@/lib/chat-strings";
@@ -50,13 +53,12 @@ type Profile = {
   active: boolean;
   name: string;
   fullName?: string;
+  email?: string;
   whatsapp?: string;
 };
 
 export default function Staff() {
-  const [newRole, setNewRole] = useState("admin"),
-    [newWhatsapp, setNewWhatsapp] = useState("+923075011252"),
-    [workspace, setWorkspace] = useState("chats"),
+  const [workspace, setWorkspace] = useState("chats"),
     [searchInput, setSearchInput] = useState(""),
     [employeeFilter, setEmployeeFilter] = useState("");
   const historyExhausted = useRef(false);
@@ -66,22 +68,17 @@ export default function Staff() {
   const [older, setOlder] = useState<Conversation[]>([]),
     [hasOlder, setHasOlder] = useState(false),
     [historyBusy, setHistoryBusy] = useState(false);
-  const [doctors, setDoctors] = useState<
-      { id: string; name: string; active: boolean }[]
-    >([]),
-    [uid, setUid] = useState(""),
+  const [uid, setUid] = useState(""),
     [profile, setProfile] = useState<Profile | null>(null),
     [loading, setLoading] = useState(true),
     [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
-    [name, setName] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [rows, setRows] = useState<Conversation[]>([]),
     [selected, setSelected] = useState(""),
     [filter, setFilter] = useState("all"),
     [categoryFilter, setCategoryFilter] = useState("all"),
-    [credentials, setCredentials] = useState(""),
     [notice, setNotice] = useState("");
 
   useEffect(
@@ -198,20 +195,6 @@ export default function Staff() {
     }
   }
 
-  async function enablePush() {
-    if (!(await isSupported())) throw Error(s.unsupportedNotifications);
-    if ((await Notification.requestPermission()) !== "granted")
-      throw Error(s.deniedNotifications);
-    const reg = await navigator.serviceWorker.register(
-      "/firebase-messaging-sw.js",
-    );
-    const token = await getToken(getMessaging(app), {
-      vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
-      serviceWorkerRegistration: reg,
-    });
-    await action("push", { token });
-    notify.success(s.notice);
-  }
 
   return (
     <main className="max-w-7xl mx-auto p-5 md:p-10">
@@ -224,7 +207,6 @@ export default function Staff() {
           <Button
             variant="ghost"
             onClick={() => {
-              setCredentials("");
               setPassword("");
               setEmail("");
               setNotice("");
@@ -250,7 +232,7 @@ export default function Staff() {
             >
               {cs.chatTab}
             </Button>
-            {profile.role === "admin" && <Button
+            {isOwnerEmail(profile.email) && <Button
               size="sm"
               variant={workspace === "accounts" ? "default" : "outline"}
               onClick={() => setWorkspace("accounts")}
@@ -267,7 +249,11 @@ export default function Staff() {
           onSubmit={(e) => {
             e.preventDefault();
             run(async () => {
-              await signInWithEmailAndPassword(auth, email, password);
+              await setPersistence(auth, browserSessionPersistence);
+              if (isOwnerEmail(email)) {
+                const result = await action("ownerLogin", { email: email.trim().toLowerCase(), password });
+                await signInWithCustomToken(auth, result.token);
+              } else await signInWithEmailAndPassword(auth, email.trim(), password);
               setPassword("");
               notify.success("You're signed in to the care-team portal.");
             });
@@ -335,132 +321,8 @@ export default function Staff() {
         </form>
       ) : workspace === "team-chat" ? (
         <CareTeamChatPreview />
-      ) : profile.role === "admin" && workspace === "accounts" ? (
-        <section className="max-w-xl mx-auto">
-          <h1 className="text-4xl mb-8">{cs.accounts}</h1>
-          <Button
-            variant="outline"
-            onClick={() =>
-              run(async () => {
-                const r = await action("listDoctors");
-                setDoctors(r.doctors);
-                notify.success("Care-team list refreshed.");
-              })
-            }
-          >
-            {cs.refreshAccounts}
-          </Button>
-          <div className="space-y-3 my-6">
-            {doctors.map((d) => (
-              <div key={d.id} className="bg-white rounded-xl p-4 space-y-3">
-                <p>{d.name}</p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || d.id === uid}
-                  onClick={() =>
-                    run(async () => {
-                      await action("manageDoctor", {
-                        doctorId: d.id,
-                        active: !d.active,
-                      });
-                      notify.success(d.active ? "Care-team account deactivated." : "Care-team account activated.");
-                      setDoctors((ds) =>
-                        ds.map((x) =>
-                          x.id === d.id ? { ...x, active: !x.active } : x,
-                        ),
-                      );
-                    })
-                  }
-                >
-                  {d.active ? s.disable : s.enable}
-                </Button>{" "}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || d.id === uid}
-                  onClick={() =>
-                    run(async () => {
-                      const r = await action("manageDoctor", {
-                        doctorId: d.id,
-                        reset: true,
-                      });
-                      setCredentials(r.password);
-                      notify.success("Temporary password created. Share it securely with the account owner.");
-                    })
-                  }
-                >
-                  {s.resetPassword}
-                </Button>
-              </div>
-            ))}
-          </div>
-          <form
-            className="space-y-5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(async () => {
-                const r = await action("createDoctor", {
-                  email,
-                  name,
-                  role: newRole,
-                  whatsapp: newWhatsapp,
-                });
-                setCredentials(`${r.email}\n${r.password}`);
-                setEmail("");
-                setName("");
-                notify.success("Care-team account created. The login details are shown below.");
-              });
-            }}
-          >
-            <label className="block text-sm">
-              {cs.accountRole}
-              <select
-                className="w-full rounded-xl border p-3 bg-white"
-                value={newRole}
-                onChange={(e) => setNewRole(e.target.value)}
-              >
-                <option value="admin">{cs.admin}</option>
-                <option value="doctor">{cs.doctor}</option>
-              </select>
-            </label>
-            <label className="block text-sm">
-              {cs.whatsapp}
-              <input
-                required
-                type="tel"
-                value={newWhatsapp}
-                onChange={(e) => setNewWhatsapp(e.target.value)}
-              />
-            </label>
-            <label className="block">
-              {cs.fullName}
-              <input
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <label className="block">
-              {s.email}
-              <input
-                required
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </label>
-            <Button disabled={busy}>{cs.createAccount}</Button>
-          </form>
-          {credentials && (
-            <div className="bg-[#eee8f2] rounded-2xl p-6 mt-8">
-              <p>{s.credentials}</p>
-              <pre className="whitespace-pre-wrap break-all mt-3">
-                {credentials}
-              </pre>
-            </div>
-          )}
-        </section>
+      ) : isOwnerEmail(profile.email) && workspace === "accounts" ? (
+        <TeamManager />
       ) : (
         <>
           <div className="flex flex-wrap justify-between gap-4 mb-9">
@@ -470,10 +332,7 @@ export default function Staff() {
               </p>
               <h1 className="text-5xl">{s.dashboard}</h1>
             </div>
-            <Button variant="outline" onClick={() => run(enablePush)}>
-              <Bell size={18} />
-              {s.notifications}
-            </Button>
+
           </div>
           <div className="grid lg:grid-cols-[340px_1fr] gap-0 overflow-hidden rounded-2xl border border-[#dfe5d8] bg-white shadow-sm">
             <aside className="border-b lg:border-b-0 lg:border-r border-[#dfe5d8] bg-[#f8faf9] p-5">
@@ -530,14 +389,14 @@ export default function Staff() {
                 {conversations
                   .filter((c) => (filter === "all" || c.status === filter) && (categoryFilter === "all" || (c.category || "General support") === categoryFilter))
                   .map((c) => (
+                    <div key={c.id}>
                     <button
-                      key={c.id}
                       onClick={() => setSelected(c.id)}
                       className={`text-left w-full rounded-2xl p-4 border ${selected === c.id ? "bg-white border-[#718567]" : "border-transparent hover:bg-white/60"}`}
                     >
                       <span className="block font-medium mb-2">
                         {c.employeeCode || cs.legacy}
-                        <span className="float-right text-xs text-[#637365]">{c.ticketNumber ? `#${String(c.ticketNumber).padStart(4, "0")}` : ""}</span>
+                        <span className="float-right text-xs text-[#637365]">{c.status !== "pending" && c.status !== "declined" && c.ticketNumber ? `#${String(c.ticketNumber).padStart(4, "0")}` : ""}</span>
                       </span>
                       <span className="text-sm text-[#687660]">
                         {s.status[c.status]}
@@ -545,10 +404,12 @@ export default function Staff() {
                       <span className="mt-2 block text-xs text-[#637365]">{c.category || "General support"}</span>
                       {c.doctorUnread > 0 && (
                         <span className="float-right rounded-full bg-[#456147] text-white text-xs px-2 py-1">
-                          {c.doctorUnread}
+                          {c.doctorUnread} unread
                         </span>
                       )}
                     </button>
+                    {c.status === "accepted" && <Button size="sm" variant="outline" className="ml-4 mb-3" disabled={busy} onClick={() => run(async () => { await action("privateAlerts", { id: c.id, enabled: !c.privateAlerts }); notify.success(c.privateAlerts ? "Private alerts disabled for this chat." : "Email alerts enabled for this chat."); })}>{c.privateAlerts ? "Disable private alerts" : "Enable private alerts"}</Button>}
+                    </div>
                   ))}
                 {!conversations.some((c) => (filter === "all" || c.status === filter) && (categoryFilter === "all" || (c.category || "General support") === categoryFilter)) && (
                   <p className="text-[#78816f] py-8">{s.empty}</p>
@@ -566,7 +427,7 @@ export default function Staff() {
                 </Button>
               )}
             </aside>
-            <div className="min-w-0 bg-white p-5 md:p-7">
+            <div className="min-w-0 bg-[#efeae2]">
               {selected ? (
                 <ConversationView
                   key={selected}

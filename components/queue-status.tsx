@@ -51,7 +51,7 @@ export function QueueStatus({ recipientId, id, status, trackingToken }: { recipi
     </div>
     {queue ? <>
       {(id || trackingToken) && <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-[#edf6ff] p-4 text-[#164976]" aria-live="polite" aria-atomic="true">
-        <div><p className="text-xs">Your ticket</p><p className="mt-1 font-mono text-2xl font-semibold">{queue.ticketNumber ? ticketLabel(queue.ticketNumber) : "Older request"}</p></div>
+        <div><p className="text-xs">{currentStatus === "pending" || currentStatus === "declined" ? "Ticket number" : "Your ticket"}</p><p className="mt-1 font-mono text-lg font-semibold">{currentStatus === "pending" || currentStatus === "declined" ? "Assigned only after acceptance" : queue.ticketNumber ? ticketLabel(queue.ticketNumber) : "Not available"}</p></div>
         <div><p className="text-xs">Current status</p><p className="mt-1 font-semibold">{en.status[currentStatus as keyof typeof en.status] || "Requested"}</p></div>
         <div className="col-span-2 border-t border-[#cfdfed] pt-3"><p className="text-xl font-semibold">{currentStatus === "pending" ? `You are at queue position ${queue.position ?? (queue.ahead ?? 0) + 1}` : currentStatus === "accepted" ? "Your conversation is ready" : "Your request is no longer waiting"}</p><p className="mt-2 text-xs leading-6">{currentStatus === "pending" ? queue.ahead === 0 ? "You are next in line for review." : `${queue.ahead ?? 0} request(s) ahead of you. We will update this as the care team responds.` : currentStatus === "accepted" ? "Sign in to chat with your care provider. Your messages are never shown on this tracking screen." : "This tracking screen does not show personal details or messages."}</p></div>
       </div>}

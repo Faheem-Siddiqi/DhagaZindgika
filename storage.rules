@@ -2,11 +2,13 @@ rules_version = '2';
 service firebase.storage {
  match /b/{bucket}/o {
   function conversation(id){return firestore.get(/databases/(default)/documents/conversations/$(id)).data;}
-  function doctor(c){return request.auth != null && (c.doctorId == request.auth.uid || ('participantIds' in c && request.auth.uid in c.participantIds)) && firestore.get(/databases/(default)/documents/staff/$(request.auth.uid)).data.active == true && firestore.get(/databases/(default)/documents/staff/$(request.auth.uid)).data.mustChangePassword == false && firestore.get(/databases/(default)/documents/staff/$(request.auth.uid)).data.role in ['doctor','admin'];}
-  function access(c){return request.auth != null && (c.guestId == request.auth.uid || doctor(c));}
+  function freshSession(){return request.auth != null && request.auth.token.auth_time + 7200 > request.time.toMillis() / 1000;}
+  function ownerSession(){return request.auth.token.get("email", "") != "faheem_siddiqi@yahoo.com" || (request.auth.token.get("ownerLogin", false) == true && request.auth.token.firebase.sign_in_provider == "custom");}
+  function doctor(c){return freshSession() && ownerSession() && (c.doctorId == request.auth.uid || ('participantIds' in c && request.auth.uid in c.participantIds)) && firestore.get(/databases/(default)/documents/staff/$(request.auth.uid)).data.active == true && firestore.get(/databases/(default)/documents/staff/$(request.auth.uid)).data.mustChangePassword == false && firestore.get(/databases/(default)/documents/staff/$(request.auth.uid)).data.role in ['doctor','admin'];}
+  function access(c){return freshSession() && (c.guestId == request.auth.uid || doctor(c));}
   match /voices/{id}/{uid}/{file} {
    allow read: if access(conversation(id));
-   allow create: if firestore.get(/databases/(default)/documents/uploads/$(file.replace('[.]webm$', ''))).data.uid == request.auth.uid && firestore.get(/databases/(default)/documents/uploads/$(file.replace('[.]webm$', ''))).data.conversationId == id && firestore.get(/databases/(default)/documents/uploads/$(file.replace('[.]webm$', ''))).data.expiresAt > request.time && request.auth.uid == uid && (conversation(id).status == 'accepted' || (conversation(id).status == 'pending' && conversation(id).guestId == uid && (!('initialVoice' in conversation(id)) || conversation(id).initialVoice != true))) && request.resource.size < 5 * 1024 * 1024 && request.resource.contentType.matches('audio/(webm|ogg).*') && file.matches('[a-zA-Z0-9-]+[.]webm');
+   allow create: if freshSession() && firestore.get(/databases/(default)/documents/uploads/$(file.replace('[.]webm$', ''))).data.uid == request.auth.uid && firestore.get(/databases/(default)/documents/uploads/$(file.replace('[.]webm$', ''))).data.conversationId == id && firestore.get(/databases/(default)/documents/uploads/$(file.replace('[.]webm$', ''))).data.expiresAt > request.time && request.auth.uid == uid && (conversation(id).status == 'accepted' || (conversation(id).status == 'pending' && conversation(id).guestId == uid && (!('initialVoice' in conversation(id)) || conversation(id).initialVoice != true))) && request.resource.size < 5 * 1024 * 1024 && request.resource.contentType.matches('audio/(webm|ogg).*') && file.matches('[a-zA-Z0-9-]+[.]webm');
    allow update,delete: if false;
   }
   match /{allPaths=**}{allow read,write: if false;}

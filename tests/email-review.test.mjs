@@ -1,0 +1,77 @@
+﻿import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { Timestamp, FieldValue } from 'firebase-admin/firestore';
+import nodemailer from 'nodemailer';
+
+test('email review buttons preview without changes, require rejection remarks and apply one decision', async () => {
+  assert.equal(process.env.NEXT_PUBLIC_USE_EMULATORS, 'true');
+  const { adminAuth, adminDb } = await import('../lib/admin.ts');
+  const { createEmailReviewLinks } = await import('../lib/email-review.ts');
+  const { notifyCareTeamRequest } = await import('../lib/request-email.ts');
+  const { digest } = await import('../lib/security.ts');
+  const suffix=randomUUID(),queueKey='review-test-'+suffix;
+  const person=await adminAuth.createUser({email:`review-${suffix}@example.com`,password:'TestOnlyPassword123!'});
+  const ref=adminDb.collection('conversations').doc();
+  const unrelated=adminDb.collection('conversations').doc();
+  const employeeCode='EMP-REVIEW-'+suffix.slice(0,8);
+  const original=nodemailer.createTransport, sent=[];
+  const base=process.env.TEST_BASE_URL || 'http://localhost:3000';
+  async function call(token,action,extra={}) { const response=await fetch(base+'/api/email-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,action,...extra})});return {http:response.status,...await response.json()}; }
+  try {
+    await adminDb.doc('staff/'+person.uid).set({active:true,role:'admin',fullName:'Review QA',mustChangePassword:false});
+    await ref.set({queueKey,employeeCode,whatsapp:'+923001234567',category:'General support',guestId:'review-qa-guest',participantIds:[person.uid],status:'pending',guestUnread:0});
+    await unrelated.set({status:'pending',participantIds:[person.uid],guestUnread:0});
+    await ref.collection('messages').doc().set({text:'Please help <script>alert(1)</script>',createdAt:Timestamp.now()});
+    process.env.EMAIL_ENABLED='true';process.env.GMAIL_USER='sender@gmail.com';process.env.GMAIL_APP_PASSWORD='test';process.env.EMAIL_REPLIES_ENABLED='false';
+    nodemailer.createTransport=()=>({sendMail:async mail=>{sent.push(mail);return {accepted:[mail.to],rejected:[]};},close(){}});
+    assert.equal(await notifyCareTeamRequest([{id:person.uid,notificationEmail:person.email}],ref.id),'sent');
+    assert.ok(sent[0].html.includes('Dhaga Zindgi ka'));
+    assert.ok(sent[0].html.includes('Accept request'));
+    assert.ok(sent[0].html.includes('Reject request'));
+    assert.ok(sent[0].html.includes(employeeCode));
+    assert.ok(!sent[0].html.includes('Care-team sign in'));assert.ok(!sent[0].html.includes('/staff?'));
+    assert.ok(!sent[0].text.includes('/staff?'));
+    assert.ok(sent[0].html.includes('+923001234567'));
+    assert.ok(sent[0].html.includes('&lt;script&gt;'));
+    assert.ok(!sent[0].html.includes('<script>'));
+    nodemailer.createTransport=()=>({sendMail:async()=>{throw Error('SMTP failure');},close(){}});
+    assert.equal(await notifyCareTeamRequest([{id:person.uid,notificationEmail:person.email}],ref.id),'failed');
+    assert.equal((await ref.get()).data().status,'pending');
+    const links=await createEmailReviewLinks(ref.id,person.uid);
+    const token=new URLSearchParams(new URL(links.accept).hash.slice(1)).get('token');
+    const opened=await fetch(links.accept);assert.equal(opened.status,200);
+    assert.equal((await ref.get()).data().status,'pending');
+    const preview=await call(token,'preview');assert.equal(preview.http,200);assert.equal(preview.employeeCode,employeeCode);
+    assert.equal((await ref.get()).data().status,'pending');
+    assert.equal((await call(token,'submit',{status:'declined',remarks:''})).http,400);
+    assert.equal((await ref.get()).data().status,'pending');
+    await ref.update({participantIds:[]});
+    assert.equal((await call(token,'submit',{status:'accepted',remarks:''})).http,400);
+    assert.equal((await ref.get()).data().status,'pending');
+    await ref.update({participantIds:[person.uid]});
+    await adminAuth.updateUser(person.uid,{disabled:true});
+    assert.equal((await call(token,'submit',{status:'accepted',remarks:''})).http,400);
+    assert.equal((await ref.get()).data().status,'pending');
+    await adminAuth.updateUser(person.uid,{disabled:false});
+    const accepted=await call(token,'submit',{status:'accepted',remarks:'',conversationId:unrelated.id});assert.equal(accepted.http,200);assert.equal(accepted.changed,true);
+    assert.equal((await unrelated.get()).data().status,'pending');
+    const saved=(await ref.get()).data();assert.equal(saved.status,'accepted');assert.equal(saved.decisionSource,'email-link');assert.ok(saved.ticketNumber>0);
+    const replay=await call(token,'submit',{status:'declined',remarks:'Different decision'});assert.equal(replay.changed,false);assert.equal((await ref.get()).data().guestUnread,1);
+    await ref.update({status:'pending',participantIds:[person.uid],guestUnread:0,ticketNumber:FieldValue.delete()});
+    const rejectLinks=await createEmailReviewLinks(ref.id,person.uid);
+    const rejectToken=new URLSearchParams(new URL(rejectLinks.reject).hash.slice(1)).get('token');
+    const rejected=await call(rejectToken,'submit',{status:'declined',remarks:'Please contact a different care-team member.'});
+    assert.equal(rejected.http,200);assert.equal((await ref.get()).data().status,'declined');
+    assert.equal((await ref.get()).data().remarks,'Please contact a different care-team member.');assert.equal((await ref.get()).data().ticketNumber,undefined);
+    const expiredLinks=await createEmailReviewLinks(ref.id,person.uid);
+    const expiredToken=new URLSearchParams(new URL(expiredLinks.accept).hash.slice(1)).get('token');
+    await adminDb.doc('emailReviewLinks/'+digest(expiredToken)).update({expiresAt:Timestamp.fromMillis(Date.now()-1)});
+    assert.equal((await call(expiredToken,'preview')).http,400);
+  } finally {
+    nodemailer.createTransport=original;
+    const links=await adminDb.collection('emailReviewLinks').where('conversationId','==',ref.id).get();for(const item of links.docs)await item.ref.delete();
+    await adminDb.recursiveDelete(ref);await adminDb.doc('employeeRequests/'+digest(employeeCode)).delete();await adminDb.recursiveDelete(unrelated);
+    await adminDb.doc('queueCounters/'+queueKey).delete();await adminDb.doc('staff/'+person.uid).delete();await adminAuth.deleteUser(person.uid);await adminDb.terminate();
+  }
+});

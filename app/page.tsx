@@ -5,7 +5,7 @@ import { FeedbackToast } from "@/components/feedback-toast";
 import { EmailNotice } from "@/components/email-notice";
 import { chatStrings as cs } from "@/lib/chat-strings";
 import { requestCategories } from "@/lib/request-options";
-import { careTeamDirectory } from "@/lib/care-team-directory";
+import { useCareDirectory } from "@/lib/use-care-directory";
 import { QueueStatus } from "@/components/queue-status";
 
 import { useEffect, useState } from "react";
@@ -45,13 +45,11 @@ import { storageEnabled } from "@/lib/features";
 import { WellnessActivities } from "@/components/wellness-activities";
 
 export default function Home() {
-  const people = careTeamDirectory;
-  const directoryReady = true;
+  const { people, directoryReady } = useCareDirectory();
   const [view, setView] = useState("home"),
     [text, setText] = useState(""),
     [category, setCategory] = useState<string>("General support"),
     [voice, setVoice] = useState<Blob | null>(null),
-    [ticketNumber, setTicketNumber] = useState<number>(),
     [savedCode, setSavedCode] = useState(""),
     [id, setId] = useState(""),
     [busy, setBusy] = useState(false),
@@ -63,7 +61,7 @@ export default function Home() {
     [recipientId, setRecipientId] = useState("team"),
     [notifications, setNotifications] = useState<string>();
   function leavePrivateView() {
-    setId(""); setSavedCode(""); setTicketNumber(undefined); setEmployeeCode(""); setWhatsapp("");
+    setId(""); setSavedCode(""); setEmployeeCode(""); setWhatsapp("");
     setText(""); setVoice(null); setNotifications(undefined); setCopied(false); setError(""); setView("home");
     if (id) void signOut(auth).catch((error) => notify.error(error));
   }
@@ -89,7 +87,6 @@ export default function Home() {
         });
         setId(r.id);
         setSavedCode(r.code);
-        setTicketNumber(r.ticketNumber);
         setNotifications(r.emailNotification);
         setView("conversation");
         if (storageEnabled && voice)
@@ -149,20 +146,20 @@ export default function Home() {
               <p className="text-lg leading-8 text-[#6c756a] max-w-lg mt-7 mb-8">
                 {s.intro}
               </p>
-              <div className="flex flex-col sm:flex-row gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
-                  className="min-h-14"
+                  className="min-h-10"
                   onClick={() => {
                     setView("new");
                     setError("");
                   }}
                 >
-                  <MessageCircle size={20} />
+                  <MessageCircle size={18} />
                   {s.start}
                 </Button>
                 <Button
                   variant="outline"
-                  className="min-h-14"
+                  className="min-h-10"
                   onClick={() => {
                     setView("resume");
                     setError("");
@@ -170,6 +167,7 @@ export default function Home() {
                 >
                   {s.resume}
                 </Button>
+                <Button asChild variant="ghost" className="min-h-10"><Link href="/chat-login" onClick={leavePrivateView}>Continue Conversation</Link></Button>
               </div>
               <p className="mt-5 text-sm text-[#7c8476] flex items-center gap-2">
                 <LockKeyhole size={14} />
@@ -271,7 +269,6 @@ export default function Home() {
                 {savedCode && (
                   <div className="bg-[#eee8f2] rounded-2xl p-6 mb-8">
                     <h2 className="text-xl">Save your request details</h2>
-                    {ticketNumber && <p className="mt-3 text-sm">Your ticket: <strong className="font-mono">#{String(ticketNumber).padStart(4, "0")}</strong></p>}
                     <p className="mt-3 text-sm">Private access code</p>
                     <div className="flex items-center gap-4 my-3">
                       <strong className="text-3xl tracking-[.2em]">
@@ -291,7 +288,9 @@ export default function Home() {
                     <p className="text-sm leading-6">{s.saveCode}</p>
                   </div>
                 )}
-                <QueueStatus id={id} /><p className="mt-4 text-sm leading-6 text-[#637365]">Your message is saved privately. To check progress later, use Track your request. Accepted conversations can only be opened by signing in to chat.</p><Button asChild className="mt-4" variant="outline"><Link href="/chat-login" onClick={leavePrivateView}>Chat sign in</Link></Button>
+                <QueueStatus id={id} />
+                <p className="mt-4 text-sm leading-6 text-[#637365]">Your message is saved privately. Save your access code, then use Track your request to check its progress.</p>
+                <Button className="mt-4" variant="outline" onClick={() => { leavePrivateView(); setView("resume"); }}>Track your request</Button>
               </>
             ) : view === "resume" ? (
               <ContinueConversationForm mode="track" />
@@ -318,7 +317,7 @@ export default function Home() {
                       autoComplete="off"
                       required
                       maxLength={30}
-                      pattern="[A-Za-z0-9-]{2,30}"
+                      pattern={"[A-Za-z0-9\\-]{2,30}"}
                       value={employeeCode}
                       onChange={(e) =>
                         setEmployeeCode(e.target.value.toUpperCase())
@@ -404,7 +403,7 @@ export default function Home() {
               </form>
             )}
             {error && <FeedbackToast key={error} message={error} />}
-            {error === s.activeEmployeeRequest && <Button className="mt-4" variant="outline" onClick={() => { setError(""); setView("resume"); }}>Continue your existing request</Button>}
+            {error === s.activeEmployeeRequest && <Button className="mt-4" variant="outline" onClick={() => { setError(""); setView("resume"); }}>Track your existing request</Button>}
           </div>
         </main>
       )}

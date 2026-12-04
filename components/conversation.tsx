@@ -33,7 +33,7 @@ import { Button } from "./ui/button";
 
 import { Recorder } from "./recorder";
 
-import { Send, LockKeyhole } from "lucide-react";
+import { Send, LockKeyhole, Bell, BellOff, CheckCheck } from "lucide-react";
 import Link from "next/link";
 
 export type Conversation = {
@@ -53,6 +53,12 @@ export type Conversation = {
   participantIds?: string[];
   credentialsReady?: boolean;
   chatUsername?: string;
+  privateAlerts?: boolean;
+  guestReadAt?: { toMillis(): number };
+  doctorReadAt?: { toMillis(): number };
+  guestPresenceAt?: { toMillis(): number };
+  doctorPresenceAt?: { toMillis(): number };
+  lastReminderStatus?: string;
 };
 
 type Message = {
@@ -108,12 +114,9 @@ export function ConversationView({
     [remarks, setRemarks] = useState(""),
     [recorderKey, setRecorderKey] = useState(0);
 
-  const c = conversation ?? liveConversation;
-  const [guestCredentials, setGuestCredentials] = useState<{
-    username: string;
-    password: string;
-    url: string;
-  } | null>(null);
+  const c = liveConversation ?? conversation;
+  const [connected, setConnected] = useState(false);
+  const [messagesReady, setMessagesReady] = useState(false);
   const [emailNotification, setEmailNotification] = useState<string>();
   const [older, setOlder] = useState<Message[]>([]),
     [hasEarlier, setHasEarlier] = useState(false),
@@ -128,7 +131,6 @@ export function ConversationView({
     historyTail = useRef<QueryDocumentSnapshot<DocumentData> | null>(null),
     historyExhausted = useRef(false);
   useEffect(() => {
-    if (conversation) return;
     return onSnapshot(
       doc(db, "conversations", id),
       (v) =>
@@ -141,7 +143,7 @@ export function ConversationView({
         setError(s.accessDenied);
       },
     );
-  }, [id, conversation]);
+  }, [id]);
   useEffect(
     () =>
       onSnapshot(
@@ -150,7 +152,10 @@ export function ConversationView({
           orderBy("createdAt", "desc"),
           limit(CHAT_PAGE_SIZE),
         ),
+        { includeMetadataChanges: true },
         (snap) => {
+          setConnected(!snap.metadata.fromCache);
+          setMessagesReady(true);
           tail.current = snap.docs.at(-1) ?? null;
           setHasEarlier(
             !historyExhausted.current && snap.size === CHAT_PAGE_SIZE,
@@ -187,13 +192,24 @@ export function ConversationView({
   const unread = c ? (staff ? c.doctorUnread : c.guestUnread) : 0;
   useEffect(() => {
     const mark = () => {
-      if (unread > 0 && document.visibilityState === "visible")
-        void action("read", { id }).catch(() => {});
+      if (messagesReady && unread > 0 && document.visibilityState === "visible")
+        void action("read", { id, messageId: messages.at(-1)?.id }).catch(() => {});
     };
     mark();
     document.addEventListener("visibilitychange", mark);
     return () => document.removeEventListener("visibilitychange", mark);
-  }, [id, unread]);
+  }, [id, unread, messagesReady, messages]);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const heartbeat = () => {
+      setNow(Date.now());
+      void action("presence", { id, online: document.visibilityState === "visible" }).catch(() => {});
+    };
+    heartbeat();
+    const timer = window.setInterval(heartbeat, 30000);
+    document.addEventListener("visibilitychange", heartbeat);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", heartbeat); void action("presence", { id, online: false }).catch(() => {}); };
+  }, [id]);
   async function earlier() {
     const cursor = historyTail.current ?? tail.current;
     if (!cursor) return;
@@ -226,14 +242,14 @@ export function ConversationView({
     ...older.filter((m) => !messages.some((recent) => recent.id === m.id)),
     ...messages,
   ];
-  async function perform(fn: () => Promise<unknown>) {
+  async function perform(fn: () => Promise<unknown>, message = "Your changes have been saved.") {
     setBusy(true);
     setError("");
     setSuccess("");
     setEmailNotification(undefined);
     try {
       await fn();
-      setSuccess("Your changes have been saved.");
+      setSuccess(message);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -244,34 +260,25 @@ export function ConversationView({
   if (!c) return <><p role="status">{error ? "This conversation could not be opened. Please check your access and try again." : "Opening your conversation…"}</p>{error && <FeedbackToast key={error} message={error} />}</>;
 
   return (
-    <section className="space-y-6">
-      <div className="flex flex-wrap justify-between items-center gap-3">
-        <div className="flex items-center gap-3"><span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#e8f3ff] text-sm font-semibold text-[#0a66c2]">{staff ? "ME" : "CT"}</span><div><h2 className="text-xl font-semibold">{staff ? `Employee ${c.employeeCode || "request"}` : c.acceptedByName || c.recipientName || "Your care team"}</h2><p className="mt-1 text-xs text-[#637365]">{staff ? "Private care conversation" : "A private space to talk"}</p></div></div>
-        <span className="rounded-full bg-[#e8eddf] px-4 py-2 text-sm">
-          {s.status[c.status]}
-        </span>
-      </div>
-      <p className="flex gap-2 text-sm text-[#637365]">
-        <LockKeyhole size={16} />
-        {s.privateBody}
-      </p>
-      <div className="flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-[#e8f3ff] px-3 py-2 text-[#0a66c2]">{c.ticketNumber ? `Ticket #${String(c.ticketNumber).padStart(4, "0")}` : "Request"}</span><span className="rounded-full bg-[#f1f3eb] px-3 py-2">{c.category || "General support"}</span></div>
-      <div className="grid sm:grid-cols-2 gap-3 rounded-2xl bg-white border border-[#e1e7db] p-4 text-sm">
-        <p>
-          {cs.employeeCode}: <strong>{c.employeeCode || cs.legacy}</strong>
-        </p>
-        <p>
-          {cs.whatsapp}: <strong>{c.whatsapp || "—"}</strong>
-        </p>
-        <p>
-          {cs.recipient}: {c.recipientName || s.care}
-        </p>
-        {c.acceptedByName && (
-          <p>
-            {cs.handledBy}: <strong>{c.acceptedByName}</strong>
-          </p>
-        )}
-      </div>
+    <section className="chat-window flex min-h-[650px] flex-col overflow-hidden sm:rounded-2xl">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#d8dedb] bg-[#f0f2f5] px-4 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#d9e5df] text-sm font-semibold text-[#075e54]">{staff ? "ME" : "CT"}</span>
+          <div className="min-w-0"><h2 className="truncate text-base font-semibold text-[#111b21]">{staff ? `Employee ${c.employeeCode || "request"}` : c.acceptedByName || c.recipientName || "Your care team"}</h2>
+            <p className="mt-0.5 text-xs text-[#667781]" role="status">{!connected ? "Connecting..." : (staff ? c.guestPresenceAt : c.doctorPresenceAt)?.toMillis() && now - (staff ? c.guestPresenceAt : c.doctorPresenceAt)!.toMillis() < 65000 ? "Online" : "Offline"}{c.ticketNumber ? ` | Ticket #${String(c.ticketNumber).padStart(4, "0")}` : ""}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-white px-3 py-1 text-xs text-[#54656f]">{s.status[c.status]}</span>
+          {staff && c.status === "accepted" && <Button type="button" size="sm" variant="ghost" disabled={busy} aria-pressed={c.privateAlerts === true} aria-label={c.privateAlerts ? "Turn email reminders off for this chat" : "Turn email reminders on for this chat"} onClick={() => void perform(async () => { await action("privateAlerts", { id, enabled: !c.privateAlerts }); })}>{c.privateAlerts ? <Bell size={17} /> : <BellOff size={17} />}{c.privateAlerts ? "Reminders on" : "Reminders off"}</Button>}
+        </div>
+      </header>
+      <div className="flex flex-wrap items-center justify-center gap-1 bg-[#fff4c4] px-4 py-2 text-center text-[11px] text-[#54656f]"><LockKeyhole size={12} />{s.privateBody}</div>
+      <details className="border-b border-[#d8dedb] bg-white/75 px-4 py-2 text-xs text-[#54656f]">
+        <summary className="cursor-pointer">Chat details - {c.category || "General support"}</summary>
+        <div className="grid gap-2 py-3 sm:grid-cols-2"><p>{cs.employeeCode}: <strong>{c.employeeCode || cs.legacy}</strong></p><p>{cs.whatsapp}: {c.whatsapp || "Not provided"}</p><p>{cs.recipient}: {c.recipientName || s.care}</p>{c.acceptedByName && <p>{cs.handledBy}: {c.acceptedByName}</p>}</div>
+      </details>
+      {staff && c.privateAlerts && ["failed", "unavailable"].includes(c.lastReminderStatus || "") && <p className="bg-[#fff4c4] px-4 py-2 text-xs text-[#80553a]">The last email reminder could not be delivered. Messages are still available here.</p>}
       {!staff && (
         <QueueStatus id={id} status={c.status} />
       )}
@@ -281,7 +288,7 @@ export function ConversationView({
       <div
         ref={messageList}
         onScroll={() => { const list = messageList.current; if (list) stickToBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 80; }}
-        className="max-h-[480px] min-h-52 overflow-y-auto space-y-4 rounded-2xl border border-[#e3e9ee] bg-[#f7f9fb] p-4 sm:p-5"
+        className="chat-messages max-h-[60dvh] min-h-72 flex-1 space-y-2 overflow-y-auto p-4 sm:px-8 sm:py-5"
         aria-live="polite"
       >
         {hasEarlier && (
@@ -299,10 +306,10 @@ export function ConversationView({
         {visibleMessages.map((m) => (
           <div
             key={m.id}
-            className={`rounded-2xl p-4 max-w-[88%] w-fit ${m.senderId === auth.currentUser?.uid ? "ml-auto bg-[#e3ebdd]" : "bg-white border border-[#e5e7df]"}`}
+            className={`w-fit max-w-[88%] rounded-lg px-3 py-2 text-[#111b21] shadow-sm sm:max-w-[75%] ${m.senderId === auth.currentUser?.uid ? "ml-auto rounded-tr-none bg-[#d9fdd3]" : "rounded-tl-none bg-white"}`}
           >
-            <p className="text-xs mb-2 text-[#687567]">
-              {m.senderId === auth.currentUser?.uid ? s.you : s.care}
+            <p className="text-[11px] mb-1 font-medium text-[#075e54]">
+              {m.senderId === auth.currentUser?.uid ? s.you : staff ? "Employee" : s.care}
             </p>
             {m.kind === "voice" ? (
               storageEnabled ? (
@@ -311,9 +318,10 @@ export function ConversationView({
                 <p>{s.storageDisabled}</p>
               )
             ) : (
-              <p className="whitespace-pre-wrap break-words text-sm leading-7">{m.text}</p>
+              <p className="whitespace-pre-wrap break-words text-sm leading-6">{m.text}</p>
             )}
             {m.createdAt && <time className="mt-2 block text-right text-[11px] text-[#637365]" dateTime={new Date(m.createdAt.toMillis()).toISOString()}>{new Date(m.createdAt.toMillis()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}
+            {m.senderId === auth.currentUser?.uid && m.createdAt && <p className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781]">{(staff ? c.guestReadAt : c.doctorReadAt)?.toMillis() && (staff ? c.guestReadAt : c.doctorReadAt)!.toMillis() >= m.createdAt.toMillis() ? <><CheckCheck size={14} className="text-[#53bdeb]" />Seen</> : "Sent"}</p>}
           </div>
         ))}
       </div>
@@ -331,58 +339,6 @@ export function ConversationView({
           </Button>
         </div>
       )}
-      {staff && c.status === "accepted" && (
-        <details className="rounded-2xl border border-[#dfe5d8] bg-white p-5 space-y-3">
-          <summary className="cursor-pointer text-sm font-medium">Older chat sign-in options</summary>
-          <p className="text-xs leading-6 text-[#637365]">Users can continue with their phone number, ticket, employee code and private access code. These older username sign-in options are optional.</p>
-          {guestCredentials ? (
-            <>
-              <dl className="space-y-2 text-sm">
-                <div>
-                  <dt>{cs.username}</dt>
-                  <dd className="font-mono break-all select-all">
-                    {guestCredentials.username}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{cs.guestPassword}</dt>
-                  <dd className="font-mono break-all select-all">
-                    {guestCredentials.password}
-                  </dd>
-                </div>
-              </dl>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  perform(async () => {
-                    await navigator.clipboard.writeText(
-                      `${cs.username}: ${guestCredentials.username}\n${cs.guestPassword}: ${guestCredentials.password}\n${guestCredentials.url}`,
-                    );
-                  })
-                }
-              >
-                {cs.sendLogin}
-              </Button>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              onClick={() =>
-                perform(async () => {
-                  const r = await action("issueGuestCredentials", { id });
-                  if (r.guestCredentials)
-                    setGuestCredentials(r.guestCredentials);
-                  else throw Error(cs.credentialsFailed);
-                })
-              }
-            >
-              {c.credentialsReady ? cs.resetLogin : cs.prepareLogin}
-            </Button>
-          )}
-          <p className="text-xs leading-5">{cs.resetHint}</p>
-        </details>
-      )}
       {((c.status === "accepted" &&
         (staff || !auth.currentUser?.isAnonymous)) ||
         (storageEnabled &&
@@ -390,7 +346,7 @@ export function ConversationView({
           c.status === "pending" &&
           !messages.some((m) => m.kind === "voice"))) && (
         <form
-          className="chat-composer space-y-3 rounded-2xl border border-[#dce6ed] bg-white p-4"
+          className="chat-composer border-t border-[#d8dedb] bg-[#f0f2f5] p-3"
           onSubmit={(e) => {
             e.preventDefault();
             perform(async () => {
@@ -405,31 +361,37 @@ export function ConversationView({
               setText("");
               setVoice(null);
               setRecorderKey((k) => k + 1);
-            });
+            }, "");
           }}
         >
+          <div className="flex items-end gap-2">
           {c.status === "accepted" && (
             <textarea
               aria-label={s.message}
               placeholder={s.message}
+              disabled={busy}
+              rows={1}
+              onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !busy && text.trim()) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
               maxLength={6000}
               value={text}
               onChange={(e) => setText(e.target.value)}
             />
           )}
-          {storageEnabled && <Recorder key={recorderKey} onChange={setVoice} />}
-          <Button disabled={busy || (!text.trim() && !voice)}>
+          <Button aria-label="Send message" className="min-h-11 rounded-full bg-[#008069] px-4 hover:bg-[#006e5a]" disabled={busy || (!text.trim() && !voice)}>
             <Send size={18} />
-            {s.send}
+            <span className="sr-only">{s.send}</span>
           </Button>
+          </div>
+          {storageEnabled && <div className="mt-2"><Recorder key={recorderKey} onChange={setVoice} /></div>}
         </form>
       )}
       <EmailNotice status={emailNotification} />
       {staff && (c.status === "pending" || c.status === "accepted") && (
-        <div className="space-y-4 border-t border-[#dce2d8] pt-6">
+        <details open={c.status === "pending"} className="space-y-3 border-t border-[#d8dedb] bg-white p-4">
+          <summary className="cursor-pointer text-xs font-medium text-[#54656f]">{c.status === "pending" ? "Accept or reject request" : "Complete this conversation"}</summary>
           <textarea
             aria-label={s.remarks}
-            placeholder={cs.remarksHint}
+            placeholder={c.status === "pending" ? "Remarks (optional when accepting; required when rejecting)" : cs.remarksHint}
             value={remarks}
             maxLength={2000}
             onChange={(e) => setRemarks(e.target.value)}
@@ -441,27 +403,24 @@ export function ConversationView({
             ).map((status) => (
               <Button
                 key={status}
-                disabled={busy || !remarks.trim()}
+                disabled={busy || (status !== "accepted" && !remarks.trim())}
                 variant={status === "declined" ? "outline" : "default"}
                 onClick={() =>
                   perform(async () => {
-                    const r = await action("status", { id, status, remarks });
-                    if (r.guestCredentials)
-                      setGuestCredentials(r.guestCredentials);
-                    if (r.credentialsError) notify.info("The request is accepted. The user can continue with their ticket and private access code.");
+                    await action("status", { id, status, remarks });
                     setRemarks("");
                   })
                 }
               >
                 {status === "accepted"
-                  ? s.accept
+                  ? "Accept and open chat"
                   : status === "declined"
                     ? s.decline
                     : s.complete}
               </Button>
             ))}
           </div>
-        </div>
+        </details>
       )}
       {["completed", "declined"].includes(c.status) && <p>{s.closed}</p>}
       {error ? <FeedbackToast key={error} message={error} /> : success && !emailNotification ? <FeedbackToast key={success} message={success} tone="success" /> : null}

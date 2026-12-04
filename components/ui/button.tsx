@@ -5,7 +5,7 @@ import { twMerge } from "tailwind-merge";
 import * as React from "react";
 export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
 const variants = cva(
-  "inline-flex items-center justify-center gap-2 rounded-full text-base font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 disabled:opacity-50 disabled:pointer-events-none",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 disabled:opacity-50 disabled:pointer-events-none",
   {
     variants: {
       variant: {
@@ -13,7 +13,7 @@ const variants = cva(
         outline: "border border-[#d8dfd6] bg-white hover:bg-[#eef1e9]",
         ghost: "hover:bg-[#edf0e8]",
       },
-      size: { default: "min-h-12 px-6 py-3", sm: "min-h-10 px-4 py-2" },
+      size: { default: "min-h-10 px-4 py-2", sm: "min-h-9 px-3 py-1.5" },
     },
     defaultVariants: { variant: "default", size: "default" },
   },

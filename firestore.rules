@@ -1,8 +1,10 @@
 rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
-  function signed(){return request.auth != null;}
-  function doctor(){return signed() && exists(/databases/$(database)/documents/staff/$(request.auth.uid)) && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role in ['doctor','admin'] && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.active == true && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.mustChangePassword == false;}
+  function signed(){return freshSession();}
+  function freshSession(){return request.auth != null && request.auth.token.auth_time + 7200 > request.time.toMillis() / 1000;}
+  function ownerSession(){return request.auth.token.get("email", "") != "faheem_siddiqi@yahoo.com" || (request.auth.token.get("ownerLogin", false) == true && request.auth.token.firebase.sign_in_provider == "custom");}
+  function doctor(){return signed() && ownerSession() && exists(/databases/$(database)/documents/staff/$(request.auth.uid)) && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role in ['doctor','admin'] && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.active == true && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.mustChangePassword == false;}
   function access(c){return signed() && (c.guestId == request.auth.uid || (doctor() && (c.doctorId == request.auth.uid || ('participantIds' in c && request.auth.uid in c.participantIds))));}
   function bounded(){return request.query.limit != null && request.query.limit <= 50;}
   match /staff/{uid} {allow get: if signed() && request.auth.uid == uid; allow list,write: if false;}

@@ -40,9 +40,9 @@ export const chatStrings = {
   handledBy: "Handled by",
   recipient: "Sent to",
   emailSent:
-    "Your message is saved. The email provider accepted the care-team notification; inbox delivery is not guaranteed.",
+    "Your message is saved and the email notification has been sent.",
   emailFailed:
-    "Your message is saved and visible in the Dhaga. The email notification could not be sent. Please do not submit your request again.",
+    "Your message is saved, but the email notification could not be sent. Please contact IT support. You do not need to submit your message again.",
   chatTab: "Chats",
   teamTab: "Manage team",
   search: "Search employee code",
@@ -52,7 +52,7 @@ export const chatStrings = {
     "Add remarks before accepting, declining or completing a request.",
   continueChat: "Continue this chat",
   privacy:
-    "Your employee code and contact number are visible to your selected care team. After acceptance, only the assigned care provider can access the conversation.",
+    "Your selected care team receives your employee ID, contact number and request message by email. After acceptance, chat is private to you and your assigned care provider.",
   session: "Continue Conversation",
   fullName: "Full name",
   whatsapp: "WhatsApp",
