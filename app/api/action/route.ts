@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(await requestQueueSnapshot(conversation));
     }
     if (type === "recover" || type === "track") {
-      await limit("recover:" + ip, 5);
+      await limit((type === "track" ? "track-lookup:" : "chat-login:") + ip, 5);
       const code = z
         .string()
         .trim()
