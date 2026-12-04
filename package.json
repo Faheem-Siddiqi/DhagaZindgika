@@ -1,0 +1,56 @@
+{
+  "name": "dhaga",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "emulators": "firebase emulators:start --project demo-dhaga",
+    "test:rules": "firebase emulators:exec --project demo-dhaga --only firestore,storage \"node --test tests/rules.test.mjs\"",
+    "bootstrap": "node --env-file=.env.local scripts/bootstrap.mjs",
+    "test:api": "node --env-file=.env.local tests/api.mjs",
+    "check:cloud": "node --env-file=.env.local scripts/check-cloud.mjs --cloud",
+    "dev:web": "next dev",
+    "check:email": "node --experimental-strip-types --conditions=react-server --env-file=.env.local scripts/check-email.mjs",
+    "test:email": "node --experimental-strip-types --conditions=react-server --test tests/email.test.mjs"
+  },
+  "dependencies": {
+    "@radix-ui/react-dialog": "1.3.1",
+    "@radix-ui/react-slot": "1.5.0",
+    "@types/nodemailer": "^8.0.2",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "firebase": "13.4.0",
+    "firebase-admin": "14.5.1",
+    "lucide-react": "1.83.0",
+    "next": "16.4.6",
+    "nodemailer": "^10.6.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "3.7.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.4.6",
+    "firebase-tools": "15.37.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3"
+  },
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.13.6"
+  }
+}

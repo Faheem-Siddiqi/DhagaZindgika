@@ -1,0 +1,12 @@
+node_modules/
+.next/
+.env*
+!.env.example
+*-debug.log*
+service-account*.json
+*-adminsdk-*.json
+*.pem
+.firebase/
+.npm-cache/
+*.tsbuildinfo
+.node-cache/
