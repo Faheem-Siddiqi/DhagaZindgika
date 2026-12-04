@@ -41,3 +41,8 @@ Accepting a request requires no remarks; rejecting/completing requires remarks. 
 - `npm run lint` and `npm run build`
 
 The prior browser visual/back-navigation check was blocked by unavailable browser automation; API/listener/rules tests do not replace that browser check.
+
+
+### Vercel build-stage URL availability
+
+A missing domain no longer aborts `next.config` loading or route-module initialization. Provided origins are still checked; hosted email-link generation still rejects localhost and requires a real origin. Keep Vercel's **Automatically expose System Environment Variables** enabled, or set `APP_BASE_URL` in the single `.env` and Vercel environment to the deployed HTTPS origin. Preview resolution can fall back to the production domain if a preview URL is unavailable. No environment file was added.

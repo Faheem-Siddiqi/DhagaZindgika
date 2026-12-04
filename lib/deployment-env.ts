@@ -33,7 +33,12 @@ export function deploymentEnvironmentIssues(env: Env) {
     if (!env.EMAIL_IMAP_PASSWORD && !env.GMAIL_APP_PASSWORD) issues.push("Email replies require a mailbox password.");
   }
   for (const key of Object.keys(env)) if (/^NEXT_PUBLIC_.*(PASSWORD|SECRET|PEPPER|SERVICE_ACCOUNT|PRIVATE_KEY|ADMIN_ACCOUNTS)/i.test(key)) issues.push(`${key} exposes server credentials to the browser; remove it.`);
-  try { appOrigin({ ...env, VERCEL: "1" }); } catch { issues.push("Use APP_BASE_URL with a public HTTPS origin, or expose Vercel system URLs."); }
+  // Vercel may not supply system URLs while next.config and route modules load.
+  // Validate provided URLs here; require an origin only when generating an email link.
+  const hasOrigin = ["APP_BASE_URL", "VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL", "NEXT_PUBLIC_VERCEL_URL", "NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL"].some(key => env[key]?.trim());
+  if (hasOrigin) {
+    try { appOrigin({ ...env, VERCEL: "1" }); } catch { issues.push("Use APP_BASE_URL with a public HTTPS origin, or expose Vercel system URLs."); }
+  }
   return issues;
 }
 export function assertDeploymentEnvironment(env: Env = process.env) {

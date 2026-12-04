@@ -30,3 +30,15 @@ test("reject mixed emulators, credentials, insecure links and public secrets", (
   assert.throws(() => assertDeploymentEnvironment({ ...valid, NEXT_PUBLIC_USE_EMULATORS: "true" }), /Deployment environment is not ready/);
   assert.doesNotThrow(() => assertDeploymentEnvironment({ NEXT_PUBLIC_USE_EMULATORS: "true" }));
 });
+
+test("module initialization permits missing build-stage domains but email links still require a real origin", () => {
+  const missing = { ...valid, VERCEL_PROJECT_PRODUCTION_URL: "", VERCEL_URL: "", APP_BASE_URL: "" };
+  assert.deepEqual(deploymentEnvironmentIssues(missing), []);
+  assert.doesNotThrow(() => assertDeploymentEnvironment(missing));
+  assert.throws(() => appOrigin(missing), /Configure APP_BASE_URL/);
+  assert.equal(appOrigin({ ...missing, VERCEL_URL: "runtime.vercel.app" }), "https://runtime.vercel.app");
+  assert.equal(appOrigin({ ...valid, VERCEL_ENV: "preview" }), "https://dhaga-test.vercel.app");
+  assert.equal(appOrigin({ ...missing, VERCEL_BRANCH_URL: "branch.vercel.app" }), "https://branch.vercel.app");
+  assert.equal(appOrigin({ ...missing, NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL: "canonical.vercel.app" }), "https://canonical.vercel.app");
+  assert.ok(deploymentEnvironmentIssues({ ...missing, APP_BASE_URL: "http://localhost:3000" }).length);
+});
